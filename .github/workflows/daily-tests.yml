@@ -1,0 +1,61 @@
+# Every day, the whole MARTSIA flow on Sepolia, Arbitrum Sepolia and Base Sepolia, with the cost of every
+# transaction and of the same transactions on the mainnets at the same moments (sh_files/daily_tests.sh).
+#
+# Needs the repository secret ENV_TESTS: the whole content of src/.env.tests, with addresses and private keys
+# (Settings -> Secrets and variables -> Actions -> New repository secret).
+# The results (costs.csv, summary.md, logs) are attached to every run as the artifact "test-results-...".
+# It can also be started by hand: Actions -> Daily tests on the testnets -> Run workflow.
+
+name: Daily tests on the testnets
+
+on:
+  schedule:
+    - cron: "37 3 * * *"    # every day at 03:37 UTC
+  workflow_dispatch:
+    inputs:
+      networks:
+        description: "Networks, separated by spaces"
+        required: false
+        default: "sepolia arbitrum_sepolia base_sepolia"
+
+jobs:
+  daily-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    container:
+      image: apwbs/martsia:martsia_ethereum_py310
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Settings from the ENV_TESTS secret
+        env:
+          ENV_TESTS: ${{ secrets.ENV_TESTS }}
+        run: |
+          if [ -z "$ENV_TESTS" ]; then
+            echo "❌ The repository secret ENV_TESTS is missing"
+            exit 1
+          fi
+          printf '%s\n' "$ENV_TESTS" > src/.env.tests
+
+      - name: Run the tests
+        run: sh sh_files/daily_tests.sh ${{ github.event.inputs.networks || 'sepolia arbitrum_sepolia base_sepolia' }}
+
+      - name: Summary on the run's page
+        if: always()
+        run: |
+          summary=$(ls -d test_results/*/ 2>/dev/null | tail -n 1)
+          [ -n "$summary" ] && [ -f "${summary}summary.md" ] && cat "${summary}summary.md" >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-results-${{ github.run_id }}
+          path: test_results/
+          retention-days: 90
+
+      - name: Remove the settings file
+        if: always()
+        run: rm -f src/.env.tests
