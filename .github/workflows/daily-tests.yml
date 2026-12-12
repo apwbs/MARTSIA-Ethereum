@@ -1,4 +1,4 @@
-# Every day, the whole MARTSIA flow on Sepolia, Arbitrum Sepolia and Base Sepolia, with the cost of every
+# Every 6 hours, the whole MARTSIA flow on Sepolia, Arbitrum Sepolia and Base Sepolia, with the cost of every
 # transaction and of the same transactions on the mainnets at the same moments (sh_files/daily_tests.sh).
 #
 # Needs the repository secret ENV_TESTS: the whole content of src/.env.tests, with addresses and private keys
@@ -10,13 +10,19 @@ name: Daily tests on the testnets
 
 on:
   schedule:
-    - cron: "37 3 * * *"    # every day at 03:37 UTC
+    - cron: "37 3,9,15,21 * * *"    # every 6 hours: 03:37, 09:37, 15:37, 21:37 UTC
   workflow_dispatch:
     inputs:
       networks:
-        description: "Networks, separated by spaces (empty: the daily ones)"
+        description: "Networks, separated by spaces (empty: the usual ones)"
         required: false
         default: ""
+
+# Never two runs at the same time: they use the same accounts (their nonces would clash).
+# A run that starts while another is going waits for it to finish.
+concurrency:
+  group: martsia-tests
+  cancel-in-progress: false
 
 jobs:
   daily-tests:
