@@ -10,7 +10,7 @@ cd "$(dirname "$0")"
 
 # The readers reach the Authorities at SERVER_ADDRESS: this container's address
 IP_ADDRESS=$(python3 -c "import socket; print(socket.gethostbyname(socket.gethostname()))")
-ENV_FILE="../src/.env"
+ENV_FILE="${MARTSIA_ENV:-../src/.env}"   # the settings file
 sed -i '/^SERVER_ADDRESS=/d' "$ENV_FILE"
 echo "SERVER_ADDRESS=$IP_ADDRESS" >> "$ENV_FILE"
 

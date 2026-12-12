@@ -1,4 +1,4 @@
-from decouple import config
+from utils.settings import config   # src/.env, or the file in MARTSIA_ENV
 
 # Function to retrieve the number of Authorities
 def authorities_count():

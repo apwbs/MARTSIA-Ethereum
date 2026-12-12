@@ -19,8 +19,6 @@ import sqlite3
 import ssl
 import sys
 
-from decouple import config
-
 HERE = os.path.dirname(os.path.abspath(__file__))    # src/utils: tls_channel.py and pki.py
 SRC = os.path.dirname(HERE)                          # src
 sys.path.insert(0, HERE)
@@ -29,6 +27,7 @@ sys.path.insert(0, SRC)                              # the authorities package
 import pki                                            # noqa: E402
 import tls_channel                                    # noqa: E402
 from authorities.authorities_info import authorities_names  # noqa: E402
+from utils.settings import config                           # noqa: E402
 
 DEFAULT_CA_CERT = os.path.join(SRC, "certification_authority", "init", "cert", "ca_cert.crt")
 USERS_DIR = os.path.join(SRC, "users")

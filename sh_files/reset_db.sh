@@ -3,14 +3,16 @@
 # Deletes and recreates every database, empty (in the container):
 #   data_owner, reader, and one per Authority (as many as AUTHORITYn_NAME in src/.env)
 #   sh reset_db.sh
+# The settings file is src/.env, or the one in MARTSIA_ENV (an absolute path).
 
 set -e
 cd "$(dirname "$0")/../databases"
+ENV_FILE="${MARTSIA_ENV:-../src/.env}"
 
-# Count the number of Authorities in the .env file
-count=$(grep -c '^[^#]*NAME="AUTH' ../src/.env || true)
+# Count the number of Authorities in the settings file
+count=$(grep -c '^[^#]*NAME="AUTH' "$ENV_FILE" || true)
 if [ "$count" -eq 0 ]; then
-    echo "❌ No AUTHORITYn_NAME in src/.env"
+    echo "❌ No AUTHORITYn_NAME in $ENV_FILE"
     exit 1
 fi
 

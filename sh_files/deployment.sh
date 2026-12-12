@@ -1,39 +1,23 @@
 #!/bin/sh
 #
-# Compiles and deploys the MARTSIA contract on Ganache, and writes its address in src/.env (in the container):
+# Compiles MARTSIA's contract and deploys it, then writes its address in the settings file (in the container):
 #   sh deployment.sh
+#
+# The network is NETWORK in the settings (src/.env, or the file in MARTSIA_ENV): ganache by default,
+# or sepolia, amoy, arbitrum_sepolia. Truffle only compiles; the deployment is done in Python (utils/deploy.py),
+# with the same code as every other transaction, so its cost is recorded too.
 
-set -e
 cd "$(dirname "$0")/../blockchain"
 
-ENV_FILE="../src/.env"
-log=$(mktemp)
-status_file=$(mktemp)
-trap 'rm -f "$log" "$status_file"' EXIT
-
-# Migrate contracts: the output is shown and kept, and Truffle's own exit code is checked
-{ if truffle migrate --network development; then echo 0 > "$status_file"; else echo 1 > "$status_file"; fi; } 2>&1 | tee "$log"
-if [ "$(cat "$status_file")" != "0" ]; then
-    echo "❌ Deployment failed: Truffle stopped with an error"
+if ! truffle compile; then
+    echo "❌ Deployment failed: the contract does not compile"
     exit 1
 fi
 
-# The contract address must be in Truffle's output
-contract_address=$(grep "> contract address:" "$log" | tail -n 1 | awk '{print $NF}')
-if ! echo "$contract_address" | grep -qE '^0x[0-9a-fA-F]{40}$'; then
-    echo "❌ Deployment failed: no contract address in Truffle's output"
-    exit 1
-fi
-
-# Write it in the .env file, replacing the old one
-if grep -q '^CONTRACT_ADDRESS_MARTSIA=' "$ENV_FILE"; then
-    sed -i 's/^CONTRACT_ADDRESS_MARTSIA=.*$/CONTRACT_ADDRESS_MARTSIA="'"$contract_address"'"/' "$ENV_FILE"
+cd ../sh_files
+if python3 ../src/utils/deploy.py; then
+    echo "✅ Deployment done"
 else
-    echo "CONTRACT_ADDRESS_MARTSIA=\"$contract_address\"" >> "$ENV_FILE"
-fi
-if ! grep -q "^CONTRACT_ADDRESS_MARTSIA=\"$contract_address\"$" "$ENV_FILE"; then
-    echo "❌ The contract address could not be written in $ENV_FILE"
+    echo "❌ Deployment failed"
     exit 1
 fi
-
-echo "✅ Contract deployed at $contract_address"

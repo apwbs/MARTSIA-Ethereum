@@ -12,7 +12,7 @@ from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.backends import default_backend
 import utils.block_int as block_int
-from decouple import config
+from utils.settings import config
 import ipfshttpclient
 import json
 from utils.maabe_class import *

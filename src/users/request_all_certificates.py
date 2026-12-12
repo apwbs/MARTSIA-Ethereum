@@ -23,7 +23,8 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))          # src/users
 SRC = os.path.dirname(HERE)                                # src
 REQUEST = os.path.join(HERE, "request_certificate.py")
-DEFAULT_ENV = os.path.join(SRC, ".env")
+# the settings file: the one in MARTSIA_ENV (e.g. src/.env.tests for the tests), otherwise src/.env
+DEFAULT_ENV = os.path.abspath(os.environ.get("MARTSIA_ENV") or os.path.join(SRC, ".env"))
 DEFAULT_ROLES = os.path.normpath(os.path.join(SRC, "..", "json_files", "roles.json"))
 
 

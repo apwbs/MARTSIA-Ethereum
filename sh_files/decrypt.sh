@@ -82,7 +82,7 @@ resolve_id() {
 
 message_id=$(resolve_id "$message_id") || exit 1
 
-filename="../src/.env"
+filename="${MARTSIA_ENV:-../src/.env}"   # the settings file
 count=$(grep -c '^[^#]*NAME="AUTH' "$filename" || true)  # Count Authorities
 if [ "$count" -eq 0 ]; then
     echo "❌ No AUTHORITYn_NAME in $filename"

@@ -47,7 +47,8 @@ import tls_channel  # noqa: E402
 CA_NAME = "MARTSIA Certification Authority"
 SERVICE_NAME = "ca"     # the name clients check when they connect to the CA
 DEFAULT_DIR = os.path.dirname(os.path.abspath(__file__))
-DEFAULT_ENV = os.path.normpath(os.path.join(DEFAULT_DIR, "..", ".env"))
+# the settings file: the one in MARTSIA_ENV (e.g. src/.env.tests for the tests), otherwise src/.env
+DEFAULT_ENV = os.path.abspath(os.environ.get("MARTSIA_ENV") or os.path.join(DEFAULT_DIR, "..", ".env"))
 DEFAULT_ROLES = os.path.normpath(os.path.join(DEFAULT_DIR, "..", "..", "json_files", "roles.json"))
 PROCESS_INSTANCE_MIN = 10_000_000_000_000_000_000      # process instance ids have 20 digits, as before
 PROCESS_INSTANCE_MAX = 18_446_744_073_709_551_615
@@ -166,11 +167,13 @@ def approve(request, env_file, roles_file):
 
     with open(roles_file, encoding="utf-8") as f:
         roles = json.load(f)
-    role = next((r for r in roles if env.get(f"{r}_ADDRESS") == request["address"]), None)
+    # The role is the requested name (manufacturer -> MANUFACTURER), and its address must be the one in .env
+    role = next((r for r in roles if r.lower() == request["name"]), None)
     if role is None:
-        return False, f"the address {request['address']} does not belong to any role in roles.json"
-    if request["name"] != role.lower():
-        return False, f"the address belongs to {role}: the name must be '{role.lower()}'"
+        return False, f"'{request['name']}' is not a role of roles.json (the roles are {[r.lower() for r in roles]})"
+    if env.get(f"{role}_ADDRESS") != request["address"]:
+        return False, (f"the address {request['address']} is not {role}_ADDRESS in .env "
+                       f"({env.get(f'{role}_ADDRESS')})")
     entitled = roles[role] if isinstance(roles[role], list) else [roles[role]]
     if sorted(request["attributes"]) != sorted(entitled):
         return False, f"{role} is entitled to exactly these attributes: {','.join(entitled)}"
@@ -263,7 +266,7 @@ def serve(base, host, port, env_file, roles_file):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Certification Authority")
     parser.add_argument("--dir", default=DEFAULT_DIR, help="base folder of the CA files (default: the folder of ca.py)")
-    parser.add_argument("--env", default=DEFAULT_ENV, help="the .env file (default: src/.env)")
+    parser.add_argument("--env", default=DEFAULT_ENV, help="the .env file (default: MARTSIA_ENV, or src/.env)")
     parser.add_argument("--roles", default=DEFAULT_ROLES, help="the roles file (default: json_files/roles.json)")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("init", help="create the CA")

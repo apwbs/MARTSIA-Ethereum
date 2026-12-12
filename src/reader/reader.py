@@ -15,7 +15,7 @@ import ipfshttpclient
 import json
 import base64
 from utils.maabe_class import *
-from decouple import config
+from utils.settings import config
 import sqlite3
 import argparse
 from authorities.authorities_info import authorities_addresses_and_names_separated

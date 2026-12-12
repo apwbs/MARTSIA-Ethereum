@@ -8,7 +8,7 @@ from charm.toolbox.pairinggroup import *
 from utils.maabe_class import *
 import utils.block_int as block_int
 import utils.mpc_setup as mpc_setup
-from decouple import config
+from utils.settings import config
 from charm.core.engine.util import objectToBytes, bytesToObject
 import ipfshttpclient
 import sqlite3
