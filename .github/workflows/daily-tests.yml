@@ -14,9 +14,9 @@ on:
   workflow_dispatch:
     inputs:
       networks:
-        description: "Networks, separated by spaces"
+        description: "Networks, separated by spaces (empty: the daily ones)"
         required: false
-        default: "sepolia arbitrum_sepolia base_sepolia"
+        default: ""
 
 jobs:
   daily-tests:
@@ -40,7 +40,18 @@ jobs:
           printf '%s\n' "$ENV_TESTS" > src/.env.tests
 
       - name: Run the tests
-        run: sh sh_files/daily_tests.sh ${{ github.event.inputs.networks || 'sepolia arbitrum_sepolia base_sepolia' }}
+        env:
+          NETWORKS: ${{ github.event.inputs.networks }}
+        run: |
+          if [ -z "$NETWORKS" ]; then
+            NETWORKS="sepolia arbitrum_sepolia base_sepolia"
+            # Hoodi too, as long as it has today's mainnet rules: Glamsterdam on Hoodi on 2026-12-15 at 19:12 UTC
+            if [ "$(date -u +%s)" -lt 1797361920 ]; then
+              NETWORKS="$NETWORKS hoodi"
+            fi
+          fi
+          echo "Networks: $NETWORKS"
+          sh sh_files/daily_tests.sh $NETWORKS
 
       - name: Summary on the run's page
         if: always()
