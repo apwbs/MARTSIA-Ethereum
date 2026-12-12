@@ -1,10 +1,3 @@
-CREATE TABLE authority_names ( 
-    process_instance TEXT,
-    ipfs_file_link_hash TEXT,
-    authority_names_file TEXT,
-    primary key (process_instance)
-);
-
 CREATE TABLE public_keys ( 
     process_instance TEXT,
     ipfs_file_link_hash TEXT,
@@ -37,18 +30,4 @@ CREATE TABLE h_values (
     h_1 TEXT,
     h_2 TEXT,
     primary key (process_instance)
-);
-
-CREATE TABLE handshake_numbers ( 
-    process_instance TEXT,
-    reader_address TEXT,
-    handshake_number TEXT,
-    primary key (process_instance, reader_address)
-);
-
-CREATE TABLE readers_public_keys ( 
-    reader_address TEXT,
-    ipfs_file_link_hash TEXT,
-    public_key TEXT,
-    primary key (reader_address)
 );

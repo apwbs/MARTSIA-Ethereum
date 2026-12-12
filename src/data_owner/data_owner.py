@@ -1,80 +1,82 @@
 import os
+import secrets
+import sys
+
+# src/ holds the utils and authorities packages
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from charm.toolbox.pairinggroup import *
 from charm.core.engine.util import objectToBytes, bytesToObject
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.backends import default_backend
-import block_int
+import utils.block_int as block_int
 from decouple import config
 import ipfshttpclient
 import json
-from maabe_class import *
-from datetime import datetime
-import random
+from utils.maabe_class import *
 import base64
 import sqlite3
 import argparse
-from authorities_info import authorities_names_and_addresses
-from policy_plus import policy_plus
+from authorities.authorities_info import authorities_names_and_addresses
+from utils.policy_plus import policy_plus
 
 def retrieve_data(authority_address, process_instance_id):
-    """Retrieve names, public parameters, and public keys from the specified Authority"""
-    authorities = block_int.retrieve_authority_names(authority_address, process_instance_id)
+    """Retrieve public parameters and public key from the specified Authority"""
     public_parameters = block_int.retrieve_parameters_link(authority_address, process_instance_id)
     public_key = block_int.retrieve_publicKey_link(authority_address, process_instance_id)
-    return authorities, public_parameters, public_key
+    return public_parameters, public_key
 
 def generate_pp_pk(process_instance_id):
-    """Generate public parameters and public keys for the Authorities"""
-    check_authorities = []
+    """Store the public parameters and the public keys published by the Authorities for this process instance"""
     check_parameters = []
     for authority_name, authority_address in authorities_names_and_addresses:
-        data = retrieve_data(authority_address, process_instance_id)
-        check_authorities.append(data[0])
-        check_parameters.append(data[1])
-        pk1 = api.cat(data[2])
+        parameters_link, public_key_link = retrieve_data(authority_address, process_instance_id)
+        if not parameters_link or not public_key_link:
+            raise RuntimeError(f"{authority_name} has not published its public parameters and public key for "
+                               f"process instance {process_instance_id}: its setup has not run (sh authorities.sh)")
+        check_parameters.append(parameters_link)
+        pk1 = api.cat(public_key_link)
         pk1 = pk1.decode('utf-8').rstrip('"').lstrip('"').encode('utf-8')
         x.execute("INSERT OR IGNORE INTO authorities_public_keys VALUES (?,?,?,?)",
-                  (str(process_instance_id), f"Auth-{authority_name[4:]}", data[2], pk1))
+                  (str(process_instance_id), f"Auth-{authority_name[4:]}", public_key_link, pk1))
         conn.commit()
-    if len(set(check_authorities)) == 1 and len(set(check_parameters)) == 1:
-        getfile = api.cat(check_parameters[0])
-        getfile = getfile.decode('utf-8').rstrip('"').lstrip('"').encode('utf-8')
-        x.execute("INSERT OR IGNORE INTO public_parameters VALUES (?,?,?)",
-                  (str(process_instance_id), check_parameters[0], getfile))
-        conn.commit()
+    # Every Authority must have published the same public parameters
+    if len(set(check_parameters)) != 1:
+        raise RuntimeError(f"The Authorities published different public parameters for process instance "
+                           f"{process_instance_id}: {check_parameters}")
+    getfile = api.cat(check_parameters[0])
+    getfile = getfile.decode('utf-8').rstrip('"').lstrip('"').encode('utf-8')
+    x.execute("INSERT OR IGNORE INTO public_parameters VALUES (?,?,?)",
+              (str(process_instance_id), check_parameters[0], getfile))
+    conn.commit()
 
 def retrieve_public_parameters(process_instance_id):
     """Retrieve public parameters for the specified process instance"""
     x.execute("SELECT * FROM public_parameters WHERE process_instance=?", (str(process_instance_id),))
     result = x.fetchall()
     if not result:
-        return None
+        raise RuntimeError(f"No public parameters for process instance {process_instance_id}")
     public_parameters = result[0][2]
     return public_parameters
 
 def file_to_base64(file_path):
-    """Encode a file to Base64 format"""
-    try:
-        with open(file_path, 'rb') as file:
-            encoded = base64.b64encode(file.read()).decode('utf-8')
-        return encoded
-    except Exception as e:
-        print(f"Error encoding file to Base64: {e}")
-        return None
+    """Encode a file to Base64 format (a missing or unreadable file stops the encryption)"""
+    with open(file_path, 'rb') as file:
+        return base64.b64encode(file.read()).decode('utf-8')
 
-def cipher_data(groupObj, maabe, api, process_instance_id, sender_name, input_files_path, policies_path):
-    """Encrypt data using MA-ABE and generate a corresponding IPFS hash"""
+def new_id():
+    """A random 20-digit id for messages and slices (secrets: unpredictable, unlike random seeded with the time)"""
+    return 10_000_000_000_000_000_000 + secrets.randbelow(18_446_744_073_709_551_615 - 10_000_000_000_000_000_000 + 1)
+
+def encrypt_data(groupObj, maabe, api, process_instance_id, sender_name, input_files_path, policies_path):
+    """Encrypt the files with AES-GCM, protect each AES key with MA-ABE, publish the message on IPFS and its link on the blockchain"""
     sender_address = config(sender_name + '_ADDRESS')
     sender_private_key = config(sender_name + '_PRIVATEKEY')
     generate_pp_pk(process_instance_id)
     response = retrieve_public_parameters(process_instance_id)
     public_parameters = bytesToObject(response, groupObj)
-    H = lambda x: groupObj.hash(x, G2)
-    F = lambda x: groupObj.hash(x, G2)
-    public_parameters["H"] = H
-    public_parameters["F"] = F
     pk = {}
     for authority_name, authority_address in authorities_names_and_addresses:
         x.execute("SELECT * FROM authorities_public_keys WHERE process_instance=? AND authority_name=?",
@@ -102,7 +104,6 @@ def cipher_data(groupObj, maabe, api, process_instance_id, sender_name, input_fi
         temporal = "".join(f"{process_instance_id_env}@{authority_name} and " for authority_name, _ in authorities_names_and_addresses)
         access_policy[file_name] = f"({temporal[:-5]}) and {policy}"
     
-    keys = []
     header = []
     
     # Clear cache file
@@ -111,36 +112,7 @@ def cipher_data(groupObj, maabe, api, process_instance_id, sender_name, input_fi
     
     # Encrypt files and generate headers
     for index, (file_name, policy) in enumerate(input_policies.items()):
-        # key = AESGCM.generate_key(bit_length=128)
-        # key_group = groupObj.random(GT)
-        # print("key_group", key_group)
-        # exit()
-        # # key_encrypt = groupObj.serialize(key_group)
-        # keys.append(key)
-        # # key_encrypt_deser = groupObj.deserialize(key_encrypt)
-        # ciphered_key = maabe.encrypt(public_parameters, pk, key, access_policy[file_name])
-        # ciphered_key_bytes = objectToBytes(ciphered_key, groupObj)
-        # ciphered_key_bytes_string = ciphered_key_bytes.decode('utf-8')
-        
-        # # Encrypt file contents and prepare headers
-        # # cipher = cryptocode.encrypt(file_contents[file_name], str(keys[index]))
-        
-        # # data = b"a secret message"
-        # nonce = os.urandom(12)
-        # aesgcm = AESGCM(key)
-        # test = aesgcm.encrypt(nonce, file_contents[file_name], None)
-        # # test_decrypted = aesgcm.decrypt(nonce, test, None)
-
-        # dict_pol = {
-        #     'CipheredKey': ciphered_key_bytes_string,
-        #     'FileName': file_name,
-        #     'EncryptedFile': test,
-        #     'Nonce': nonce
-        # }
-
-
         key_group = groupObj.random(GT)
-        keys.append(key_group)
         ciphered_key = maabe.encrypt(public_parameters, pk, key_group, access_policy[file_name])
         ciphered_key_bytes_string = objectToBytes(ciphered_key, groupObj).decode('utf-8')
 
@@ -158,9 +130,7 @@ def cipher_data(groupObj, maabe, api, process_instance_id, sender_name, input_fi
         
         # Handle multiple policies with slice ID
         if len(access_policy) > 1:
-            now = int(datetime.now().strftime("%Y%m%d%H%M%S%f"))
-            random.seed(now)
-            slice_id = random.randint(10_000_000_000_000_000_000, 18_446_744_073_709_551_615)
+            slice_id = new_id()
             dict_pol['Slice_id'] = slice_id
             print(f'slice id {file_name}: {slice_id}')
             with open('../src/.cache', 'a') as file:
@@ -169,9 +139,7 @@ def cipher_data(groupObj, maabe, api, process_instance_id, sender_name, input_fi
         header.append(dict_pol)
     
     # Generate metadata and send to IPFS
-    now = int(datetime.now().strftime("%Y%m%d%H%M%S%f"))
-    random.seed(now)
-    message_id = random.randint(10_000_000_000_000_000_000, 18_446_744_073_709_551_615)
+    message_id = new_id()
     metadata = {
         'sender': sender_address,
         'process_instance_id': int(process_instance_id),
@@ -191,11 +159,11 @@ def cipher_data(groupObj, maabe, api, process_instance_id, sender_name, input_fi
               (str(process_instance_id), str(message_id), hash_file, str(json_total)))
     conn.commit()
     
-    # Send the message link to IPFS
+    # Send the IPFS link of the message to the blockchain
     block_int.send_MessageIPFSLink(sender_address, sender_private_key, message_id, hash_file)
 
 if __name__ == '__main__':
-    groupObj = PairingGroup('SS512')
+    groupObj = PairingGroup('BN254')
     maabe = MaabeRW15(groupObj)
     api = ipfshttpclient.connect('/ip4/127.0.0.1/tcp/5001')
     process_instance_id_env = config('PROCESS_INSTANCE_ID')
@@ -203,7 +171,7 @@ if __name__ == '__main__':
     
     # Parse command-line arguments
     parser = argparse.ArgumentParser()
-    parser.add_argument('-s', '--sender_name', type=str, help='Sender address of the requester')
+    parser.add_argument('-s', '--sender_name', type=str, help='Name of the sender in .env (e.g. INTERNATIONAL_SUPPLIER)')
     parser.add_argument('-i', '--input', type=str, help='Path to the input-file to load.')
     parser.add_argument('-p', '--policies', type=str, help='Path to the policies-file to load.')
     args = parser.parse_args()
@@ -212,4 +180,4 @@ if __name__ == '__main__':
     conn = sqlite3.connect('../databases/data_owner/data_owner.db')
     x = conn.cursor()
     authorities_names_and_addresses = authorities_names_and_addresses()
-    cipher_data(groupObj, maabe, api, process_instance_id, args.sender_name, args.input, args.policies)
+    encrypt_data(groupObj, maabe, api, process_instance_id, args.sender_name, args.input, args.policies)

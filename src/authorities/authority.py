@@ -1,15 +1,23 @@
+import os
+import sys
+
+# src/ holds maabe_class, block_int, mpc_setup and the authorities package
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from charm.toolbox.pairinggroup import *
-from maabe_class import *
-import block_int
-import mpc_setup
+from utils.maabe_class import *
+import utils.block_int as block_int
+import utils.mpc_setup as mpc_setup
 from decouple import config
 from charm.core.engine.util import objectToBytes, bytesToObject
 import ipfshttpclient
-import io
 import sqlite3
 import time
 import argparse
-from authorities_info import authorities_addresses_and_names_separated
+from authorities.authorities_info import authorities_addresses_and_names_separated
+
+
+SETUP_TIMEOUT = 600   # seconds to wait for the other Authorities in phase 0.3
 
 
 class Authority:
@@ -21,21 +29,10 @@ class Authority:
         self.__conn__ = sqlite3.connect('../databases/authority' + str(authority_number) + '/authority' + str(authority_number) + '.db')
         self.__x__ = self.__conn__.cursor()
 
-    def save_authorities_names(self, api, process_instance_id):
-        # Store name and address of Authority in IPFS and database
-        f = io.StringIO()
-        for i, addr in enumerate(authorities_addresses):
-            f.write('process_instance: ' + str(process_instance_id) + '\n')
-            f.write('identification: ' + 'authority ' + str(i + 1) + '\n')
-            f.write('name: ' + str(authorities_names[i]) + '\n')
-            f.write('address: ' + addr + '\n\n')
-        f.seek(0)
-        file_to_str = f.read()
-        hash_file = api.add_json(file_to_str)
-        print(f'ipfs hash: {hash_file}')
-        block_int.send_authority_names(self.authority_address, self.__authority_private_key__, process_instance_id, hash_file)
-        self.__x__.execute("INSERT OR IGNORE INTO authority_names VALUES (?,?,?)", (str(process_instance_id), hash_file, file_to_str))
-        self.__conn__.commit()
+    def setup_done(self, process_instance_id):
+        # True if this Authority already has its MA-ABE keys for the process instance
+        self.__x__.execute("SELECT 1 FROM private_keys WHERE process_instance=?", (str(process_instance_id),))
+        return self.__x__.fetchone() is not None
 
     def initial_parameters_hashed(self, groupObj, process_instance_id):
         # Generate hashed initial parameters and save in blockchain and database
@@ -100,10 +97,6 @@ class Authority:
         # Generate public and private keys for Authority based on public parameters
         response = self.retrieve_public_parameters(process_instance_id)
         public_parameters = bytesToObject(response, groupObj)
-        H = lambda x: group.hash(x, G2)
-        F = lambda x: group.hash(x, G2)
-        public_parameters["H"] = H
-        public_parameters["F"] = F
         (pk1, sk1) = maabe.authsetup(public_parameters, authorities_names[self.authority_number - 1])
         pk1_bytes = objectToBytes(pk1, groupObj)
         sk1_bytes = objectToBytes(sk1, groupObj)
@@ -118,29 +111,37 @@ class Authority:
 
 
 def main():
-    groupObj = PairingGroup('SS512')
+    groupObj = PairingGroup('BN254')
     maabe = MaabeRW15(groupObj)
     api = ipfshttpclient.connect('/ip4/127.0.0.1/tcp/5001')
     process_instance_id_env = config('PROCESS_INSTANCE_ID')
     process_instance_id = int(process_instance_id_env)
     parser = argparse.ArgumentParser(description='Authority')
-    parser.add_argument('-a', '--authority', type=int, help='Authority number')
+    parser.add_argument('-a', '--authority', type=int, required=True, help='Authority number')
     args = parser.parse_args()
     if args.authority < 1 or args.authority > len(authorities_addresses):
-        parser.print_help()
+        parser.error(f"the authority number must be between 1 and {len(authorities_addresses)}")
     else:
         authority_number = args.authority
         authority = Authority(authority_number)
+        # Run again for the same process instance (e.g. to restart the server): the keys are already there
+        if authority.setup_done(process_instance_id):
+            print(f"Setup already done for process instance {process_instance_id}: nothing to do")
+            return
         print("Phase 0.1")
-        authority.save_authorities_names(api, process_instance_id)
-        print("Phase 0.2")
         authority.initial_parameters_hashed(groupObj, process_instance_id)
-        print("Phase 0.3")
+        print("Phase 0.2")
         authority.initial_parameters(process_instance_id)
-        print("Phase 0.4")
+        print("Phase 0.3")
+        # Wait for the other Authorities, but not forever: if one of them is not running, stop with an error
+        waited = 0
         while not authority.generate_public_parameters(groupObj, maabe, api, process_instance_id):
+            if waited >= SETUP_TIMEOUT:
+                raise SystemExit(f"Phase 0.3: after {SETUP_TIMEOUT} s not every Authority has published its "
+                                 f"values for process instance {process_instance_id}: are they all running?")
             time.sleep(5)
-        print("Phase 0.5")
+            waited += 5
+        print("Phase 0.4")
         authority.generate_pk_sk(groupObj, maabe, api, process_instance_id)
 
 

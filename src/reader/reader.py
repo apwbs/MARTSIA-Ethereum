@@ -1,19 +1,24 @@
+import os
+import sys
+
+# src/ holds the utils and authorities packages
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from charm.toolbox.pairinggroup import *
 from charm.core.engine.util import bytesToObject
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.backends import default_backend
-import block_int
+import utils.block_int as block_int
 import ipfshttpclient
 import json
-import os
 import base64
-from maabe_class import *
+from utils.maabe_class import *
 from decouple import config
 import sqlite3
 import argparse
-from authorities_info import authorities_addresses_and_names_separated
+from authorities.authorities_info import authorities_addresses_and_names_separated
 
 
 def merge_dicts(*dict_args):
@@ -28,40 +33,38 @@ def merge_dicts(*dict_args):
 
 def retrieve_data(authority_address, process_instance_id):
     """
-    Retrieve Authorities and public parameters for the given process instance
+    Retrieve the public parameters published by the Authority for the given process instance
     """
-    authorities = block_int.retrieve_authority_names(authority_address, process_instance_id)
-    public_parameters = block_int.retrieve_parameters_link(authority_address, process_instance_id)
-    return authorities, public_parameters
+    return block_int.retrieve_parameters_link(authority_address, process_instance_id)
 
 
 def generate_public_parameters(process_instance_id):
     """
     Generate and store public parameters if consistent across Authorities
     """
-    check_authorities = []
     check_parameters = []
     for authority_address in authorities_addresses:
-        data = retrieve_data(authority_address, process_instance_id)
-        check_authorities.append(data[0])
-        check_parameters.append(data[1])
-    if len(set(check_authorities)) == 1 and len(set(check_parameters)) == 1:
-        getfile = api.cat(check_parameters[0])
-        x.execute("INSERT OR IGNORE INTO public_parameters VALUES (?,?,?)",
-                  (str(process_instance_id), check_parameters[0], getfile))
-        conn.commit()
+        check_parameters.append(retrieve_data(authority_address, process_instance_id))
+    if not all(check_parameters):
+        raise RuntimeError(f"Not every Authority has published its public parameters for process instance "
+                           f"{process_instance_id}: their setup has not run (sh authorities.sh)")
+    # Every Authority must have published the same public parameters
+    if len(set(check_parameters)) != 1:
+        raise RuntimeError(f"The Authorities published different public parameters for process instance "
+                           f"{process_instance_id}: {check_parameters}")
+    getfile = api.cat(check_parameters[0])
+    x.execute("INSERT OR IGNORE INTO public_parameters VALUES (?,?,?)",
+              (str(process_instance_id), check_parameters[0], getfile))
+    conn.commit()
 
 
 def base64_to_file(encoded_data, output_file_path):
     """
-    Decode a Base64 encoded string and save it as a file
+    Decode a Base64 encoded string and save it as a file (any error stops the decryption)
     """
-    try:
-        decoded_data = base64.b64decode(encoded_data.encode('utf-8'))
-        with open(output_file_path, 'wb') as file:
-            file.write(decoded_data)
-    except Exception as e:
-        print(f"Error decoding Base64 to file: {e}")
+    decoded_data = base64.b64decode(encoded_data.encode('utf-8'), validate=True)
+    with open(output_file_path, 'wb') as file:
+        file.write(decoded_data)
 
 
 def retrieve_public_parameters(process_instance_id):
@@ -101,10 +104,6 @@ def start(process_instance_id, message_id, slice_id, sender_address, output_fold
     """
     response = retrieve_public_parameters(process_instance_id)
     public_parameters = bytesToObject(response, groupObj)
-    H = lambda x: self.group.hash(x, G2)
-    F = lambda x: self.group.hash(x, G2)
-    public_parameters["H"] = H
-    public_parameters["F"] = F
     for authority_name in authorities_names:
         f = authority_name[0].upper() + authority_name[1:].lower()
         prefix = ''.join(filter(str.isalpha, f))
@@ -113,6 +112,9 @@ def start(process_instance_id, message_id, slice_id, sender_address, output_fold
         x.execute("SELECT * FROM authorities_generated_decription_keys WHERE process_instance=? AND authority_name=? AND reader_address=?",
                   (str(process_instance_id), transformed_string, sender_address))
         result = x.fetchall()
+        if not result:
+            raise RuntimeError(f"No key from {transformed_string} for {sender_address} in process instance "
+                               f"{process_instance_id}: decrypt.sh asks for it first")
         user_sk1 = result[0][3]
         user_sk1 = user_sk1.encode()
         user_sk1 = bytesToObject(user_sk1, groupObj)
@@ -144,10 +146,10 @@ def start(process_instance_id, message_id, slice_id, sender_address, output_fold
 if __name__ == '__main__':
     authorities_addresses, authorities_names = authorities_addresses_and_names_separated()
     process_instance_id_env = config('PROCESS_INSTANCE_ID')
-    # Connection to SQLite3 data_owner database
+    # Connection to SQLite3 reader database
     conn = sqlite3.connect('../databases/reader/reader.db')
     x = conn.cursor()
-    groupObj = PairingGroup('SS512')
+    groupObj = PairingGroup('BN254')
     maabe = MaabeRW15(groupObj)
     api = ipfshttpclient.connect('/ip4/127.0.0.1/tcp/5001')
     process_instance_id = int(process_instance_id_env)

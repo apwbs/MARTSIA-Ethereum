@@ -91,7 +91,8 @@ module.exports = {
     // },
     development: {
       //host: "127.0.0.1",     // Localhost (default: none)
-      host: "host.docker.internal",
+      //host: "host.docker.internal",
+      host: "192.168.65.254",
       port: 7545,            // Standard Ethereum port (default: none)
       network_id: 5777,       // Any network (default: none)
     }

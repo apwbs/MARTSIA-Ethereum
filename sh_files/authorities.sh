@@ -1,24 +1,43 @@
-#!/bin/bash
+#!/bin/sh
+#
+# Starts every Authority (as many as AUTHORITYn_NAME in src/.env), each in its own macOS Terminal window,
+# where authority.sh runs its setup and then its key server inside the container.
+#
+# Run it on the Mac (not in the container):
+#   sh authorities.sh
+#
+# Before: the container is running (sh container.sh), the CA has created the process instance
+#         (sh ca.sh new-process) and every Authority has its certificate (sh certificates.sh).
+# A failure in one Authority is shown in its own window.
 
-# Function to open a terminal and run commands for each Authority
-# (macOS: Terminal.app via osascript instead of gnome-terminal)
-run_commands() {
-    local authority=$1
-    local cmd="docker exec -it martsia_ethereum_container bash -c 'sleep 0.3 && cd MARTSIA-Demo/sh_files && sleep 0.3 && sh old/authority.sh --authority $authority; sleep 10 && sh old/server_authority.sh --authority $authority; bash'"
-    osascript -e "tell application \"Terminal\" to do script \"$cmd\"" >/dev/null
-}
+set -e
+cd "$(dirname "$0")"
 
-filename="../src/.env"
+CONTAINER="martsia_ethereum_article_container"
+ENV_FILE="../src/.env"
+
+if [ "$(docker inspect -f '{{.State.Running}}' "$CONTAINER" 2>/dev/null)" != "true" ]; then
+    echo "❌ The container $CONTAINER is not running: start it with sh container.sh"
+    exit 1
+fi
+
 # Count Authorities based on NAME="AUTH lines in the file
-count=$(grep -c '^[^#]*''NAME="AUTH' "$filename")
-# Run commands for each Authority found
-for ((i=1; i<=$count; i++)); do
-    run_commands $i
+count=$(grep -c '^[^#]*NAME="AUTH' "$ENV_FILE" || true)
+if [ "$count" -eq 0 ]; then
+    echo "❌ No AUTHORITYn_NAME in $ENV_FILE"
+    exit 1
+fi
+
+# The readers reach the Authorities at SERVER_ADDRESS: the servers run in the container, with the host network
+sed -i '' '/^SERVER_ADDRESS=/d' "$ENV_FILE"
+echo "SERVER_ADDRESS=127.0.0.1" >> "$ENV_FILE"
+
+# One Terminal window per Authority; the window stays open, also to show an error
+i=1
+while [ "$i" -le "$count" ]; do
+    cmd="docker exec -it $CONTAINER sh -c 'cd /MARTSIA-Ethereum/sh_files && sh authority.sh $i; exec bash'"
+    osascript -e "tell application \"Terminal\" to do script \"$cmd\"" >/dev/null
+    i=$((i + 1))
 done
 
-# Set SERVER_ADDRESS in the .env file
-# (macOS: the authority servers run inside the container, so the Mac's IP would be wrong; use localhost)
-IP_ADDRESS="127.0.0.1"
-ENV_FILE="../src/.env"
-sed -i '' '/^SERVER_ADDRESS=/d' "$ENV_FILE"
-echo "SERVER_ADDRESS=$IP_ADDRESS" >> "$ENV_FILE"
+echo "✅ Opened $count Terminal windows, one per Authority"
