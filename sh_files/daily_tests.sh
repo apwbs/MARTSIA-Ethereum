@@ -7,8 +7,13 @@
 #   sh daily_tests.sh hoodi                    other networks: hoodi, amoy (one or more)
 #
 # Settings: src/.env.tests (or the file in MARTSIA_ENV, as an absolute path).
-# For every network: reset, funds check, deployment, CA, certificates, Authorities (setup and servers),
-# encryption, decryption of slice 1 by MANUFACTURER (must give the original file) and of slice 2 (must be refused).
+# For every network: reset, funds check, deployment, CA, certificates, Authorities (setup and servers), then
+# 4 messages from 4 senders; after each one, a reader who may decrypt it (must give the original file) and a reader
+# who may not (must be refused):
+#   1 INTERNATIONAL_SUPPLIER  the 4 slices, json_files/policies.json     MANUFACTURER: slice 1 yes, slice 2 no
+#   2 MANUFACTURER            slice 2, json_files/tests/manufacturer.json           INTERNATIONAL_CARRIER yes, MANUFACTURER no
+#   3 INTERNATIONAL_CUSTOMS   slice 3, json_files/tests/international_customs.json  INTERNATIONAL_SUPPLIER yes, NATIONAL_CUSTOMS no
+#   4 INTERNATIONAL_CARRIER   slice 4, json_files/tests/international_carrier.json  NATIONAL_CUSTOMS yes, INTERNATIONAL_CUSTOMS no
 #
 # Results in test_results/<date and time>/:
 #   costs.csv           one line per transaction (network, operation, sender, gas, gas price, cost)
@@ -34,8 +39,6 @@ RESULTS="$(cd .. && pwd)/test_results/$(date -u +%Y-%m-%dT%H-%M-%SZ)"
 mkdir -p "$RESULTS"
 export MARTSIA_COSTS_FILE="$RESULTS/costs.csv"
 
-SENDER="INTERNATIONAL_SUPPLIER"     # the data owner
-READER="MANUFACTURER"               # may decrypt slice 1, not slice 2
 
 # Is something listening on this local port?
 port_open() {
@@ -76,13 +79,57 @@ EOF
     sleep 2
 }
 
+# A reader decrypts the last message sent (one slice of it, if given): must give the original file
+decrypt_ok() {  # reader file [slice]
+    echo "== $1 decrypts $2 (must succeed)"
+    out=$(mktemp -d)
+    slice_option=""
+    if [ -n "$3" ]; then
+        slice_option="--slice_id $3"
+    fi
+    sh decrypt.sh --requester_name "$1" --message_id last_message_id $slice_option --output_folder "$out" || return 1
+    if ! cmp "../input_files/$2" "$out/$2"; then
+        echo "❌ The file decrypted by $1 is not the original $2"
+        return 1
+    fi
+    echo "✅ $1 decrypted $2: identical to the original"
+    rm -rf "$out"
+}
+
+# A reader tries to decrypt the last message sent (one slice of it, if given): must be refused for its attributes
+decrypt_refused() {  # reader file [slice]
+    echo "== $1 decrypts $2 (must be refused)"
+    out=$(mktemp -d)
+    slice_option=""
+    if [ -n "$3" ]; then
+        slice_option="--slice_id $3"
+    fi
+    if sh decrypt.sh --requester_name "$1" --message_id last_message_id $slice_option --output_folder "$out" > "$out/refused.log" 2>&1; then
+        echo "❌ $1 could decrypt $2"
+        return 1
+    fi
+    if ! grep -q "required attributes" "$out/refused.log"; then
+        echo "❌ $1 failed on $2 for another reason:"
+        cat "$out/refused.log"
+        return 1
+    fi
+    echo "✅ $1 refused: it does not have the required attributes for $2"
+    rm -rf "$out"
+}
+
+# A sender encrypts the files listed in a policies file and sends the message
+send_message() {  # sender policies-file
+    echo "== $1 sends a message ($2)"
+    sh encrypt.sh --sender_name "$1" --input ../input_files/ --policies "$2"
+}
+
 # The whole flow on one network (NETWORK is exported); stops at the first failure
 run_network() {
     echo "== Reset"
     sh reset_pki.sh --yes || return 1
 
     echo "== Funds"
-    python3 ../src/utils/check_funds.py --sender "$SENDER" || return 1
+    python3 ../src/utils/check_funds.py || return 1
 
     echo "== Deployment"
     sh deployment.sh || return 1
@@ -113,29 +160,22 @@ run_network() {
         i=$((i + 1))
     done
 
-    echo "== Encryption"
-    sh encrypt.sh --sender_name "$SENDER" --input ../input_files/ --policies ../json_files/policies.json || return 1
+    # Each message is decrypted before the next one is sent: encrypt.sh rewrites src/.cache (last_message_id)
+    send_message INTERNATIONAL_SUPPLIER ../json_files/policies.json || return 1
+    decrypt_ok MANUFACTURER export_document_slice1.pdf slice1 || return 1
+    decrypt_refused MANUFACTURER export_document_slice2.pdf slice2 || return 1
 
-    out=$(mktemp -d)
-    echo "== Decryption of slice 1 by $READER (must succeed)"
-    sh decrypt.sh --requester_name "$READER" --message_id last_message_id --slice_id slice1 --output_folder "$out" || return 1
-    if ! cmp ../input_files/export_document_slice1.pdf "$out/export_document_slice1.pdf"; then
-        echo "❌ The decrypted slice 1 is not the original file"
-        return 1
-    fi
+    send_message MANUFACTURER ../json_files/tests/manufacturer.json || return 1
+    decrypt_ok INTERNATIONAL_CARRIER export_document_slice2.pdf || return 1
+    decrypt_refused MANUFACTURER export_document_slice2.pdf || return 1
 
-    echo "== Decryption of slice 2 by $READER (must be refused)"
-    if sh decrypt.sh --requester_name "$READER" --message_id last_message_id --slice_id slice2 --output_folder "$out" > "$out/slice2.log" 2>&1; then
-        echo "❌ $READER could decrypt slice 2"
-        return 1
-    fi
-    if ! grep -q "required attributes" "$out/slice2.log"; then
-        echo "❌ Slice 2 failed for another reason:"
-        cat "$out/slice2.log"
-        return 1
-    fi
-    echo "✅ Slice 2 refused: $READER does not have the required attributes"
-    rm -rf "$out"
+    send_message INTERNATIONAL_CUSTOMS ../json_files/tests/international_customs.json || return 1
+    decrypt_ok INTERNATIONAL_SUPPLIER export_document_slice3.pdf || return 1
+    decrypt_refused NATIONAL_CUSTOMS export_document_slice3.pdf || return 1
+
+    send_message INTERNATIONAL_CARRIER ../json_files/tests/international_carrier.json || return 1
+    decrypt_ok NATIONAL_CUSTOMS export_document_slice4.pdf || return 1
+    decrypt_refused INTERNATIONAL_CUSTOMS export_document_slice4.pdf || return 1
 }
 
 # IPFS: started here if it is not already running
