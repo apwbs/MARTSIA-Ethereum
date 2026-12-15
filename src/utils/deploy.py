@@ -40,7 +40,7 @@ if __name__ == "__main__":
     if not deployer or not private_key:
         sys.exit(f"❌ CA_ADDRESS and CA_PRIVATEKEY are not in {ENV_FILE}: the CA deploys the contract")
 
-    print(f"Network: {block_int.NETWORK} ({block_int.rpc_url}), deployer: the CA {deployer}")
+    print(f"Network: {block_int.NETWORK} ({block_int.rpc_host}), deployer: the CA {deployer}")
     address = block_int.deploy_contract(deployer, private_key)
     write_setting(block_int.CONTRACT_ADDRESS_KEY, address)
     print(f"Contract deployed at {address} ({block_int.CONTRACT_ADDRESS_KEY} in {ENV_FILE})")

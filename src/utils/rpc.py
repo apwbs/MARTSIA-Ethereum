@@ -3,6 +3,7 @@ Connection to a blockchain through its RPC URL, shared by block_int.py (the test
 (the mainnets, read only).
 """
 import time
+from urllib.parse import urlsplit
 
 import requests
 from web3 import Web3
@@ -18,11 +19,28 @@ class RetryingProvider(Web3.HTTPProvider):
         for attempt in range(self.RETRIES):
             try:
                 return super().make_request(method, params)
-            except requests.exceptions.HTTPError as e:
-                status = e.response.status_code if e.response is not None else None
+            except requests.exceptions.RequestException as e:
+                response = getattr(e, "response", None)
+                status = response.status_code if response is not None else None
                 if status not in (429, 502, 503, 504) or attempt == self.RETRIES - 1:
-                    raise
+                    # The error of requests contains the URL, and with it the API key: raise it without
+                    raise ConnectionError(hide_key(e, self.endpoint_uri)) from None
                 time.sleep(min(2 ** attempt, 30))
+
+
+def host(url):
+    # The URL without path and query: in Alchemy and Infura URLs the path is the API key
+    return urlsplit(url).netloc or url
+
+
+def hide_key(text, url):
+    # The text with the RPC URL, or only its path, replaced by the host: no API key in messages and logs
+    parts = urlsplit(url)
+    secret = parts.path + ("?" + parts.query if parts.query else "")
+    text = str(text).replace(url, host(url))
+    if len(secret) > 1:
+        text = text.replace(secret, "/...")
+    return text
 
 
 def connect(url):

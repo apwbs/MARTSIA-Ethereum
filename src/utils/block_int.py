@@ -18,7 +18,7 @@ On the rollups the cost has two parts, execution on the L2 and the L1 data:
 """
 from web3 import Web3
 from utils.settings import config, ENV_FILE
-from utils.rpc import connect, to_int
+from utils.rpc import connect, to_int, host, hide_key
 import datetime
 import json
 import base64
@@ -50,6 +50,7 @@ else:
     raise ValueError(f"Unknown NETWORK '{NETWORK}': use ganache, " + ", ".join(NETWORKS))
 
 web3 = connect(rpc_url)
+rpc_host = host(rpc_url)   # for messages and logs: the full URL contains the API key
 
 compiled_contract_path = '../blockchain/build/contracts/MARTSIAEth.json'
 
@@ -65,9 +66,9 @@ def _check_network():
     try:
         chain_id = web3.eth.chain_id
     except Exception as e:
-        raise RuntimeError(f"Cannot reach the blockchain {NETWORK} at {rpc_url}: {e}") from e
+        raise RuntimeError(f"Cannot reach the blockchain {NETWORK} at {rpc_host}: {hide_key(e, rpc_url)}") from None
     if NETWORK in NETWORKS and chain_id != NETWORKS[NETWORK]["chain_id"]:
-        raise RuntimeError(f"{rpc_url} is chain {chain_id}, not {NETWORK} ({NETWORKS[NETWORK]['chain_id']})")
+        raise RuntimeError(f"{rpc_host} is chain {chain_id}, not {NETWORK} ({NETWORKS[NETWORK]['chain_id']})")
     _network_checked = True
 
 
@@ -85,9 +86,16 @@ def _contract():
     return web3.eth.contract(address=address, abi=_contract_json()['abi'])
 
 
+_last_nonce = {}
+
+
 def get_nonce(ETH_address):
-    # Retrieve the transaction count (nonce) for the given address
-    return web3.eth.get_transaction_count(ETH_address)
+    # The next nonce of the address. The RPC provider may answer from a node one block behind, which does not count
+    # the transaction just mined: never reuse a nonce this process has already used, and count the pending ones
+    nonce = web3.eth.get_transaction_count(ETH_address, 'pending')
+    nonce = max(nonce, _last_nonce.get(ETH_address, -1) + 1)
+    _last_nonce[ETH_address] = nonce
+    return nonce
 
 
 def _record_cost(operation, sender, transaction_hash, tx_receipt, raw_transaction):
@@ -122,7 +130,7 @@ def __send_txt__(signed_transaction_type, operation, sender):
     try:
         transaction_hash = web3.eth.send_raw_transaction(signed_transaction_type)
     except Exception as e:
-        raise RuntimeError(f"Transaction not accepted by the blockchain {NETWORK} ({rpc_url}): {e}") from e
+        raise RuntimeError(f"Transaction not accepted by the blockchain {NETWORK} ({rpc_host}): {hide_key(e, rpc_url)}") from None
     print(f'tx_hash: {web3.toHex(transaction_hash)}')
     # (every 2 s, not every 0.1 s: four Authorities waiting at the same time would exceed the RPC request limits)
     tx_receipt = web3.eth.wait_for_transaction_receipt(transaction_hash, timeout=600, poll_latency=2)
