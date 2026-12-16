@@ -203,6 +203,22 @@ def main(folder):
             "l1_data_cost_wei": l1_cost, "total_cost_wei": total, "total_cost_eth": eth(total),
             "eth_usd": f"{usd:.2f}", "total_cost_usd": f"{Decimal(total) / WEI * usd:.6f}",
         })
+        # Base Sepolia still runs the pre-Glamsterdam EVM, so its execution gas is the gas Ethereum uses
+        # today. Project that gas onto Ethereum mainnet at the same moment: the cost with today's rules.
+        if row["network"] == "base_sepolia":
+            today_block = ethereum.block_at(ts)
+            today_base_fee, today_tip = ethereum.fees(today_block)
+            today_price = today_base_fee + today_tip
+            today_cost = execution_gas * today_price
+            out_rows.append({
+                "timestamp_utc": row["timestamp_utc"], "testnet": row["network"],
+                "mainnet": "Ethereum (today's rules)", "operation": row["operation"],
+                "testnet_tx_hash": row["tx_hash"], "mainnet_block": today_block,
+                "execution_gas": execution_gas, "gas_price_wei": today_price,
+                "execution_cost_wei": today_cost, "l1_data_cost_wei": 0, "total_cost_wei": today_cost,
+                "total_cost_eth": eth(today_cost), "eth_usd": f"{usd:.2f}",
+                "total_cost_usd": f"{Decimal(today_cost) / WEI * usd:.6f}",
+            })
 
     with open(os.path.join(folder, "mainnet_costs.csv"), "w", newline="") as f:
         writer = csv.DictWriter(f, fieldnames=list(out_rows[0]))
