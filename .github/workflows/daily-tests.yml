@@ -50,11 +50,7 @@ jobs:
           NETWORKS: ${{ github.event.inputs.networks }}
         run: |
           if [ -z "$NETWORKS" ]; then
-            NETWORKS="sepolia arbitrum_sepolia base_sepolia"
-            # Hoodi too, as long as it has today's mainnet rules: Glamsterdam on Hoodi on 2026-12-15 at 19:12 UTC
-            if [ "$(date -u +%s)" -lt 1797361920 ]; then
-              NETWORKS="$NETWORKS hoodi"
-            fi
+            NETWORKS="sepolia hoodi arbitrum_sepolia base_sepolia"
           fi
           echo "Networks: $NETWORKS"
           sh sh_files/daily_tests.sh $NETWORKS
